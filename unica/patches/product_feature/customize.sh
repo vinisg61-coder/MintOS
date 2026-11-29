@@ -148,6 +148,45 @@ if [[ "$(GET_FP_SENSOR_TYPE "$SOURCE_FP_SENSOR_CONFIG")" != "$(GET_FP_SENSOR_TYP
             APPLY_PATCH "system" "system/framework/services.jar" "$SRC_DIR/unica/patches/product_feature/fingerprint/optical_fod/services.jar/0001-Add-optical-FOD-support.patch"
             APPLY_PATCH "system" "system/priv-app/SecSettings/SecSettings.apk" "$SRC_DIR/unica/patches/product_feature/fingerprint/optical_fod/SecSettings.apk/0001-Add-optical-FOD-support.patch"
             APPLY_PATCH "system_ext" "priv-app/SystemUI/SystemUI.apk" "$SRC_DIR/unica/patches/product_feature/fingerprint/optical_fod/SystemUI.apk/0001-Add-optical-FOD-support.patch"
+
+            # The API 36 donor framework drives the FOD local HBM from
+            # system_server (SemFpLocalHbmOpticalController writes
+            # /sys/class/lcd/panel/local_hbm). On this device /sys/class/lcd/panel
+            # is a symlink to ../../devices/virtual/lcd/panel, so following it
+            # needs lnk_file read on sysfs_lcd_writable. The Android 11 vendor
+            # policy shipped by the A52s firmware only grants that to
+            # hal_fingerprint_default and bootanim, so every write fails:
+            #
+            #   W/BiometricUtils: failed to write file
+            #   java.io.FileNotFoundException: /sys/class/lcd/panel/local_hbm:
+            #     open failed: EACCES (Permission denied)
+            #
+            # Without the local HBM the optical sensor gets a dark frame and the
+            # HAL finishes every enroll attempt immediately with -1, so the
+            # fingerprint can never be registered.
+            FOD_VENDOR_API="$(head -n 1 "$WORK_DIR/vendor/etc/selinux/plat_sepolicy_vers.txt" | sed 's/\./_/g')"
+            if ! grep -q "allow system_server_${FOD_VENDOR_API} sysfs_lcd_writable (lnk_file" \
+                    "$WORK_DIR/vendor/etc/selinux/vendor_sepolicy.cil"; then
+                printf '\n(allow system_server_%s sysfs_lcd_writable (lnk_file (ioctl read getattr lock map open watch watch_reads)))\n' \
+                    "$FOD_VENDOR_API" >> "$WORK_DIR/vendor/etc/selinux/vendor_sepolicy.cil"
+                LOG "- Allowed system_server to follow the FOD local_hbm symlink"
+            fi
+
+            # The A52s panel driver exposes local_hbm as root:root 0660, while
+            # the donor framework writes it as system_server (uid 1000). Make it
+            # writable at boot; SELinux still limits who can actually use it.
+            FOD_INIT_RC="$WORK_DIR/system/system/etc/init/hw/init.rc"
+            if [[ -f "$FOD_INIT_RC" ]] && ! grep -q "local_hbm" "$FOD_INIT_RC"; then
+                printf '\n# MintOS: let system_server control the FOD local HBM\non post-fs-data\n    chmod 0666 /sys/class/lcd/panel/local_hbm\n' \
+                    >> "$FOD_INIT_RC"
+                printf '(allow init_%s sysfs_lcd_writable (dir (search)))\n' \
+                    "$FOD_VENDOR_API" >> "$WORK_DIR/vendor/etc/selinux/vendor_sepolicy.cil"
+                printf '(allow init_%s sysfs_lcd_writable (lnk_file (ioctl read getattr lock map open watch watch_reads)))\n' \
+                    "$FOD_VENDOR_API" >> "$WORK_DIR/vendor/etc/selinux/vendor_sepolicy.cil"
+                printf '(allow init_%s sysfs_lcd_writable (file (setattr)))\n' \
+                    "$FOD_VENDOR_API" >> "$WORK_DIR/vendor/etc/selinux/vendor_sepolicy.cil"
+                LOG "- Allowed init to chmod the FOD local_hbm node"
+            fi
         elif [[ "$(GET_FP_SENSOR_TYPE "$TARGET_FP_SENSOR_CONFIG")" == "side" ]]; then
             ADD_TO_WORK_DIR "b5qxxx" "system" "."
             APPLY_PATCH "system" "system/framework/services.jar" "$SRC_DIR/unica/patches/product_feature/fingerprint/qssi/services.jar/0001-Set-FP_FEATURE_SENSOR_IS_ULTRASONIC-to-false.patch"
