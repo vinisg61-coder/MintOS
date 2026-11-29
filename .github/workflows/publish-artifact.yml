@@ -1,0 +1,121 @@
+name: Publish ROM artifact
+
+# Publishes the installable ZIP of an existing build run as a GitHub Release
+# and/or the A52s OTA update, without rebuilding. Use it when a build succeeded
+# but the publish job failed, or when the OTA has to be regenerated.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run ID of a successful build (Actions run URL ends with this number)
+        type: string
+        required: true
+      publish_ota:
+        description: Publish the A52s OTA update (release manifest for devices)
+        type: boolean
+        default: true
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ inputs.run_id }}
+
+    steps:
+      - name: Validate inputs
+        run: |
+          if [[ ! "$RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "run_id must be a number" >&2
+            exit 1
+          fi
+
+      - name: Checkout repo
+        uses: actions/checkout@v7
+        with:
+          submodules: false
+
+      - name: Resolve run
+        id: run
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > run.json
+          number="$(jq -r .run_number run.json)"
+          attempt="$(jq -r .run_attempt run.json)"
+          sha="$(jq -r .head_sha run.json)"
+          conclusion="$(jq -r .conclusion run.json)"
+          if [[ "$conclusion" != "success" ]]; then
+            echo "run $RUN_ID finished with '$conclusion', not success" >&2
+            exit 1
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          echo "attempt=$attempt" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Artifact: MintOS-a52sxq-$number (run $RUN_ID, attempt $attempt)"
+
+      - name: Download installable A52s ROM ZIP
+        uses: actions/download-artifact@v6
+        with:
+          name: MintOS-a52sxq-${{ steps.run.outputs.number }}
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          path: out
+
+      - name: Locate installable ZIP
+        id: package
+        run: |
+          shopt -s nullglob
+          zips=(out/*.zip)
+          if [[ ${#zips[@]} -ne 1 ]]; then
+            echo "Expected one installable ZIP in out/, found ${#zips[@]}" >&2
+            printf ' - %s\n' "${zips[@]}" >&2
+            exit 1
+          fi
+          echo "path=${zips[0]}" >> "$GITHUB_OUTPUT"
+          echo "ROM ZIP: ${zips[0]}"
+
+      - name: Calculate release tag
+        id: release-tag
+        env:
+          ROM_ZIP: ${{ steps.package.outputs.path }}
+        run: |
+          python3 - "$ROM_ZIP" "${{ steps.run.outputs.number }}" \
+            "${{ steps.run.outputs.attempt }}" >> "$GITHUB_OUTPUT" <<'PY'
+          import datetime
+          import sys
+          import zipfile
+
+          path, run_number, run_attempt = sys.argv[1:]
+          with zipfile.ZipFile(path) as package:
+              info = dict(line.split("=", 1)
+                          for line in package.read("build_info.txt").decode().splitlines()
+                          if "=" in line)
+          if not all(info.get(key) for key in ("version", "timestamp", "device")):
+              raise SystemExit("build_info.txt is missing version, timestamp, or device")
+          if info["device"] != "a52sxq":
+              raise SystemExit(f"Refusing to publish unexpected device: {info['device']}")
+          date = datetime.datetime.fromtimestamp(int(info["timestamp"]), datetime.timezone.utc)
+          print(f"tag=MintOS-{info['version']}-{date:%Y%m%d-%H%M}-run{run_number}-attempt{run_attempt}")
+          print(f"version={info['version']}")
+          PY
+
+      - name: Publish A52s OTA update
+        if: inputs.publish_ota == true
+        env:
+          ROM_ZIP: ${{ steps.package.outputs.path }}
+          RELEASE_TAG: ${{ steps.release-tag.outputs.tag }}
+        run: |
+          python3 scripts/fota_release.py prepare \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$RELEASE_TAG" \
+            --target-commitish "${{ steps.run.outputs.sha }}" \
+            --publish \
+            "$ROM_ZIP"
+          echo "### A52s OTA" >> "$GITHUB_STEP_SUMMARY"
+          echo "Published for device updates: https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"

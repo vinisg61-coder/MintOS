@@ -499,8 +499,11 @@ def upload(args):
     upload_url = rel["upload_url"].split("{")[0]
     if not upload_url.startswith("https://uploads.github.com/"):
         die(f"unexpected upload URL: {upload_url}")
-    token = gh("auth", "token").strip()
-    if not re.fullmatch(r"[A-Za-z0-9_]+", token):
+    # In Actions GH_TOKEN is set and "gh auth token" does not print it cleanly,
+    # so prefer the environment and only fall back to the CLI.
+    token = (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+             or gh("auth", "token")).strip()
+    if not token or re.search(r"\s", token):
         die("unexpected token format from gh auth token")
 
     for path in files:
