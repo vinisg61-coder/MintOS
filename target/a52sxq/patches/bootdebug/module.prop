@@ -1,0 +1,4 @@
+id=bootdebug
+name=Boot diagnostics
+author=vinisg61-coder
+description=Captures zygote crash logs, fixes the missing foreground-boost cpuset and disables the bootchecker rescue loop.

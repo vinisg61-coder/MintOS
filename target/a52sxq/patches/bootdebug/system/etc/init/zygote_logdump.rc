@@ -1,0 +1,7 @@
+# MintOS boot diagnostics
+#
+# zygote only writes its fatal errors to logd, and this ROM has no persistent
+# logcat service, so the reason of the crash is lost on reboot. Dump the log
+# buffers as soon as zygote restarts (i.e. crashed) into /data/local/tmp.
+on property:init.svc.zygote=restarting
+    exec_background u:r:shell:s0 -- /system/bin/sh /system/bin/zygote_logdump.sh
