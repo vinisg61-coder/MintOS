@@ -126,10 +126,23 @@ if [[ "$(GET_FP_SENSOR_TYPE "$SOURCE_FP_SENSOR_CONFIG")" != "$(GET_FP_SENSOR_TYP
                 HEX_PATCH "$WORK_DIR/system/system/bin/surfaceflinger" \
                     "9f8a00712b03005400068052" "9f8a00711f2003d500068052"
             fi
-            ADD_TO_WORK_DIR "r9qxxx" "system" "system/lib/libgui.so" 0 0 644 "u:object_r:system_lib_file:s0"
-            ADD_TO_WORK_DIR "r9qxxx" "system" "system/lib/libui.so" 0 0 644 "u:object_r:system_lib_file:s0"
-            ADD_TO_WORK_DIR "r9qxxx" "system" "system/lib64/libgui.so" 0 0 644 "u:object_r:system_lib_file:s0"
-            ADD_TO_WORK_DIR "r9qxxx" "system" "system/lib64/libui.so" 0 0 644 "u:object_r:system_lib_file:s0"
+            # Keep the donor (API 36) libgui/libui. The r9qxxx blobs are built
+            # from G990BXXSIIZA1 (One UI 8.0) and predate
+            # android::BLASTBufferQueue::getQueuedBufferCount(), which the API 36
+            # donor libandroid_runtime.so requires. Overwriting libgui.so with
+            # the r9qxxx copy makes every libandroid_runtime consumer fail to
+            # link and kills 64-bit zygote:
+            #
+            #   CANNOT LINK EXECUTABLE "/system/bin/app_process64": cannot
+            #   locate symbol "_ZN7android16BLASTBufferQueue20getQueuedBufferCountEv"
+            #   referenced by "/system/lib64/libandroid_runtime.so"
+            #
+            # The r9qxxx SurfaceFlinger is the same One UI 8 generation as the
+            # donor libs, so it links against them without the old blobs.
+            #ADD_TO_WORK_DIR "r9qxxx" "system" "system/lib/libgui.so" 0 0 644 "u:object_r:system_lib_file:s0"
+            #ADD_TO_WORK_DIR "r9qxxx" "system" "system/lib/libui.so" 0 0 644 "u:object_r:system_lib_file:s0"
+            #ADD_TO_WORK_DIR "r9qxxx" "system" "system/lib64/libgui.so" 0 0 644 "u:object_r:system_lib_file:s0"
+            #ADD_TO_WORK_DIR "r9qxxx" "system" "system/lib64/libui.so" 0 0 644 "u:object_r:system_lib_file:s0"
             ADD_TO_WORK_DIR "r9qxxx" "system" "system/priv-app/BiometricSetting/BiometricSetting.apk" 0 0 644 "u:object_r:system_file:s0"
             APPLY_PATCH "system" "system/framework/framework.jar" "$SRC_DIR/unica/patches/product_feature/fingerprint/optical_fod/framework.jar/0001-Add-optical-FOD-support.patch"
             APPLY_PATCH "system" "system/framework/services.jar" "$SRC_DIR/unica/patches/product_feature/fingerprint/optical_fod/services.jar/0001-Add-optical-FOD-support.patch"
