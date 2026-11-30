@@ -48,9 +48,12 @@ jobs:
           number="$(jq -r .run_number run.json)"
           attempt="$(jq -r .run_attempt run.json)"
           sha="$(jq -r .head_sha run.json)"
-          conclusion="$(jq -r .conclusion run.json)"
-          if [[ "$conclusion" != "success" ]]; then
-            echo "run $RUN_ID finished with '$conclusion', not success" >&2
+          # The run itself can be marked failed by a later publish job, so check
+          # the build job that produced the artifact instead.
+          build="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.name | startswith("build")) | .conclusion] | first // ""')"
+          if [[ "$build" != "success" ]]; then
+            echo "run $RUN_ID build job finished with '$build', not success" >&2
             exit 1
           fi
           echo "number=$number" >> "$GITHUB_OUTPUT"
