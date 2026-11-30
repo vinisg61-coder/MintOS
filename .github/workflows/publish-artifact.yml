@@ -21,6 +21,11 @@ permissions:
   contents: write
   actions: read
 
+# Two publishes for the same artifact would race for the same release tag.
+concurrency:
+  group: publish-artifact-${{ inputs.run_id }}
+  cancel-in-progress: false
+
 jobs:
   publish:
     runs-on: ubuntu-24.04
