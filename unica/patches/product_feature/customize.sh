@@ -172,13 +172,31 @@ if [[ "$(GET_FP_SENSOR_TYPE "$SOURCE_FP_SENSOR_CONFIG")" != "$(GET_FP_SENSOR_TYP
                 LOG "- Allowed system_server to follow the FOD local_hbm symlink"
             fi
 
-            # The A52s panel driver exposes local_hbm as root:root 0660, while
-            # the donor framework writes it as system_server (uid 1000). Make it
-            # writable at boot; SELinux still limits who can actually use it.
+            # The A52s panel driver exposes local_hbm as root:root 0660, so only
+            # root can write it, while the donor framework writes it as
+            # system_server (uid 1000). SELinux already lets system_server
+            # through; the remaining blocker is the Unix permission.
+            #
+            # A single chmod at post-fs-data is not enough: the panel driver
+            # creates the sysfs node during display init and re-creates it when
+            # the display is powered down/up (observed ~6 h after boot on the
+            # a52sxq), which resets the mode to the driver default. So re-apply
+            # the chmod on every boot milestone and on every screen state
+            # change (2 = screen on, 3 = doze, 4 = doze_suspend).
             FOD_INIT_RC="$WORK_DIR/system/system/etc/init/hw/init.rc"
             if [[ -f "$FOD_INIT_RC" ]] && ! grep -q "local_hbm" "$FOD_INIT_RC"; then
-                printf '\n# MintOS: let system_server control the FOD local HBM\non post-fs-data\n    chmod 0666 /sys/class/lcd/panel/local_hbm\n' \
-                    >> "$FOD_INIT_RC"
+                {
+                    printf '\n# MintOS: let system_server control the FOD local HBM\n'
+                    for fod_trigger in \
+                        "on post-fs-data" \
+                        "on boot" \
+                        "on property:sys.boot_completed=1" \
+                        "on property:debug.tracing.screen_state=2" \
+                        "on property:debug.tracing.screen_state=3" \
+                        "on property:debug.tracing.screen_state=4"; do
+                        printf '%s\n    chmod 0666 /sys/class/lcd/panel/local_hbm\n' "$fod_trigger"
+                    done
+                } >> "$FOD_INIT_RC"
                 printf '(allow init_%s sysfs_lcd_writable (dir (search)))\n' \
                     "$FOD_VENDOR_API" >> "$WORK_DIR/vendor/etc/selinux/vendor_sepolicy.cil"
                 printf '(allow init_%s sysfs_lcd_writable (lnk_file (ioctl read getattr lock map open watch watch_reads)))\n' \
